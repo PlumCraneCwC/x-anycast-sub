@@ -1,15 +1,15 @@
 ! Title: X media hosts on Fastly
 ! Description: A rewrites pin the X media hosts to a Fastly edge that
 !   completes a TLS handshake; AAAA is answered NXDOMAIN.
-! Generated: 2026-12-02T04:45:43Z
+! Generated: 2026-12-02T05:15:45Z
 
 |abs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.128.159
 |abs.twimg.com|$dnstype=AAAA,dnsrewrite=NXDOMAIN
 |cdn.syndication.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.0.159
 |cdn.syndication.twimg.com|$dnstype=AAAA,dnsrewrite=NXDOMAIN
-|pbs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;146.75.44.157
+|pbs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.64.159
 |pbs.twimg.com|$dnstype=AAAA,dnsrewrite=NXDOMAIN
-|ton.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;146.75.104.159
+|ton.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.0.159
 |ton.twimg.com|$dnstype=AAAA,dnsrewrite=NXDOMAIN
-|video.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.0.159
+|video.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;151.101.64.159
 |video.twimg.com|$dnstype=AAAA,dnsrewrite=NXDOMAIN
