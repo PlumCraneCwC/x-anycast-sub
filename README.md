@@ -1,6 +1,6 @@
 # x-anycast-sub
 
-给 **X 及其所属域名**做的 AdGuard Home 订阅：把受影响域名的 A 记录钉到一条**能完成 TLS 握手**的 anycast 边缘地址上（借一条能走通的路径），同时让它们的 AAAA 返回 `NXDOMAIN`，逼客户端走 IPv4。
+给 **X 及其所属域名**做的 AdGuard Home 订阅：把受影响域名的 A 记录钉到一条**能完成 TLS 握手**的 anycast 边缘地址上（借一条能走通的路径）。AAAA 默认返回 `NXDOMAIN`，把客户端留在 IPv4；Fastly 那批媒体域名如果上报了 IPv6 边缘，也可以选择一并借过去。
 
 项目分两份订阅，对应两类主机：
 
@@ -24,7 +24,7 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 第一条是 Cloudflare 主机，第二条是 Fastly 媒体主机，**两条都要加**。全部加在 AdGuard Home 的「过滤器 → DNS 阻止列表」里。另外注意两个设置：
 
 - **更新间隔**建议改成 1 小时（默认 24 小时，规则会滞后）
-- 本订阅只改写解析结果（A 指向借来的边缘、AAAA 返回 `NXDOMAIN`），不含 block 动作，不会拦截 HTTP 流量
+- 本订阅只改写解析结果（A 指向借来的边缘、AAAA 默认返回 `NXDOMAIN`），不含 block 动作，不会拦截 HTTP 流量
 
 ## 它做什么
 
@@ -36,7 +36,7 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 ```
 
 - **A 重写**：把域名指向一条当前可与之完成 TLS 1.3 握手的边缘地址
-- **AAAA 屏蔽**：返回 `NXDOMAIN`
+- **AAAA 屏蔽**：返回 `NXDOMAIN`，除非该域名配置了 IPv6 边缘（见 [Fastly 媒体主机](#fastly-媒体主机)），此时改为借一条 IPv6 地址
 
 **未列出的域名一律不改写。**
 
@@ -82,10 +82,23 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 
 所以拆成两段：
 
-1. 国内侧的探测任务每 30 分钟实测一遍，把真正能握手的地址写进 `media-ips.txt` 并提交（每行 `主机名 地址`）。
+1. 国内侧的探测任务每 30 分钟实测一遍，把真正能握手的地址写进 `media-ips.txt` 并提交（每行 `主机名 地址`，可选第三列写 IPv6 边缘，见下方「可选 IPv6」）。
 2. `media.yml` 用 `--ips media-ips.txt` 读这份清单：**上报的地址优先生效**，只有上报的主机全失败时才退回 runner 自己的猜测（解析地址 + 已知边缘 + Fastly 段取样）。
 
 两边都以 TLS 1.3 握手为准，任何合法 HTTP 状态行都算通过——Fastly 对 `/` 返回 400 是正常的。
+
+### 可选 IPv6
+
+Fastly 的边缘在 `2a04:4e42::/32` 里也有 IPv6 地址，实测国内 v6 线路能通，而且比 v4 明显快：同一台路由器对 5 个媒体主机做握手，`2a04:4e42::159` 是 0.36–0.42 秒、`2a04:4e42:400::159` 是 0.37–0.43 秒，而当时 v4 的 `151.101.160.159` 要 1.3 秒（TLS 到 TTFB）。
+
+默认不启用：规则里的 AAAA 一律返 `NXDOMAIN`。要用的话，给 `media-ips.txt` 加第三列即可，逐主机生效：
+
+```
+abs.twimg.com 151.101.160.159 2a04:4e42::159
+pbs.twimg.com 140.248.144.159
+```
+
+第一行会输出 `AAAA` 借 `2a04:4e42::159`，第二行仍然返 `NXDOMAIN`。也可以在 CI 里统一指定一个边缘：`python scripts/probe_media.py --aaaa-edge 2a04:4e42::159 ...`。
 
 明确**不**处理的主机：`abs-0.twimg.com`、`pbs-0.twimg.com`、`r.twimg.com`、`ma.twimg.com`、`g.twimg.com`、`twttr.com`、`tweetdeck.com`。它们在 Twitter 自有的 AS13414 里，整个自治域被封，改 DNS 没有意义。
 
@@ -137,14 +150,15 @@ t.co <边缘地址>
 
 ## 常见问题
 
-**为什么不试试 IPv6？**
+**为什么不默认借 IPv6？**
 
-没验证过，原本也不打算测。两条原因随便拎一条出来都够了：
+因为客户端侧的 v6 质量差异太大，不适合当默认值——不是 v6 本身不可用。实测 Fastly 的 v6 段能握手且更快，办法见 [Fastly 媒体主机](#fastly-媒体主机) 的「可选 IPv6」一节。默认仍返 `NXDOMAIN` 的理由：
 
-- **线路**：v4 上能挑的入口多，这条不行还能换一条；Cloudflare 公布的 v6 段只有六个 `/32`，可换的余地小得多。
+- **线路**：v4 上能挑的入口多，这条不行还能换一条；Cloudflare 公布的 v6 段只有六个 `/32`，可换的余地小得多；Fastly 的 v6 也集中在 `2a04:4e42::/32` 一带。
+- **差异**：家庭宽带、蜂窝网络、双栈隧道对 v6 的处置各不相同，同一份规则在不同客户端上表现可能完全相反。
 - **限速**：部分运营商对 v6 流量单独限速。
 
-就算 v6 能通，它也没有 v4 那样的回旋余地——入口被标记了换不了，路绕远了也绕不回来。所以 AAAA 直接返 `NXDOMAIN`，把客户端赶到 v4。
+所以 v6 做成可选项，由知道自己线路情况的人按主机打开，而不是替所有人默认选它。
 
 **为什么 AAAA 返 `NXDOMAIN`，而不是给一个假地址？**
 

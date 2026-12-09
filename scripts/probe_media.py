@@ -87,6 +87,28 @@ def read_pinned_ips(path: Path, hosts: list[str]) -> dict[str, list[str]]:
     return pinned
 
 
+def read_pinned_v6(path: Path, hosts: list[str]) -> dict[str, str]:
+    """Return host -> IPv6 edge from the third column of a `host ip v6` file."""
+    out: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        host, address = parts[0], parts[2]
+        if host not in hosts:
+            continue
+        try:
+            ipaddress.IPv6Address(address)
+        except ValueError:
+            print(f"{host}: ignoring invalid IPv6 edge {address}", file=sys.stderr)
+            continue
+        out[host] = address
+    return out
+
+
 def fastly_candidates() -> list[str]:
     """Fastly answers on the address ending in 159 inside each /24."""
     out: list[str] = []
@@ -186,18 +208,23 @@ def split_target(host: str) -> str:
     return f"|{host}|"
 
 
-def render(pins: dict[str, str]) -> str:
+def render(pins: dict[str, str], aaaa: dict[str, str] | None = None) -> str:
+    aaaa = aaaa or {}
     lines = [
         "! Title: X media hosts on Fastly",
         "! Description: A rewrites pin the X media hosts to a Fastly edge that",
-        "!   completes a TLS handshake; AAAA is answered NXDOMAIN.",
+        "!   completes a TLS handshake. AAAA is answered NXDOMAIN by default;",
+        "!   when an IPv6 edge is configured the AAAA record is pinned instead.",
         f"! Generated: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
         "",
     ]
     for host in sorted(pins):
         prefix = split_target(host)
         lines.append(f"{prefix}$dnstype=A,dnsrewrite=NOERROR;A;{pins[host]}")
-        lines.append(f"{prefix}$dnstype=AAAA,dnsrewrite=NXDOMAIN")
+        if host in aaaa:
+            lines.append(f"{prefix}$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;{aaaa[host]}")
+        else:
+            lines.append(f"{prefix}$dnstype=AAAA,dnsrewrite=NXDOMAIN")
     return "\n".join(lines) + "\n"
 
 
@@ -207,6 +234,11 @@ def main() -> int:
     parser.add_argument("--ips", type=Path, help="candidate addresses reported from China")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--only", action="append", help="probe just this host")
+    parser.add_argument(
+        "--aaaa-edge",
+        metavar="IPV6",
+        help="pin every host's AAAA record to this IPv6 edge instead of NXDOMAIN",
+    )
     args = parser.parse_args()
 
     hosts = read_hosts(args.hosts)
@@ -253,8 +285,20 @@ def main() -> int:
         print("nothing pinned, leaving the output untouched", file=sys.stderr)
         return 1
 
+    if args.aaaa_edge:
+        try:
+            ipaddress.IPv6Address(args.aaaa_edge)
+        except ValueError:
+            print(f"invalid --aaaa-edge {args.aaaa_edge}", file=sys.stderr)
+            return 1
+        aaaa = {host: args.aaaa_edge for host in pins}
+    elif args.ips:
+        aaaa = read_pinned_v6(args.ips, pins)
+    else:
+        aaaa = {}
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render(pins), encoding="utf-8")
+    args.output.write_text(render(pins, aaaa), encoding="utf-8")
     print(f"wrote {len(pins)} hosts to {args.output}")
     return 0 if not failures else 2
 
