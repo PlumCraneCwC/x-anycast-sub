@@ -2,7 +2,7 @@
 ! Description: A rewrites pin the X media hosts to a Fastly edge that
 !   completes a TLS handshake. AAAA is answered NXDOMAIN by default;
 !   when an IPv6 edge is configured the AAAA record is pinned instead.
-! Generated: 2026-12-10T07:46:47Z
+! Generated: 2026-12-10T08:12:14Z
 
 |abs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;140.248.144.159
 |abs.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42::159
