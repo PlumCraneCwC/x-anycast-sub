@@ -11,7 +11,7 @@
 - **`xcom.txt`**：托管在 Cloudflare 的主机，借 Cloudflare 边缘 IP 完成握手。
 - **`xcom-media.txt`**：托管在 Fastly 的图片、视频媒体以及 X 直播播放主机，Fastly 的地址按可达性单独优选。
 
-两边的思路一致：都走 anycast 边缘，都是「换一条能握手的路径」。区别只在地址从哪来，所以名字取 anycast，不限定在 Cloudflare。规则由 GitHub Actions 定时复验并发布到 GitHub Pages。
+两边的思路一致：都走 anycast 边缘，都是「换一条能握手的路径」。区别只在地址从哪来，所以名字取 anycast，不限定在 Cloudflare。规则由路由器侧脚本和 GitHub Actions 定时复验并发布到 GitHub Pages；路由器提交成功后会等待 Pages 更新并立即触发 AGH 刷新。
 
 `xcom.txt` 覆盖 `x.com` 及其子域、`twitter.com` 与显式列出的 `www`/`mobile`/业务子域（`api`、`upload`、`syndication`、`help`、`analytics`、`business`、`developer`、`investor`）、`t.co` 短链。
 
@@ -78,13 +78,15 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 | 订阅 | 地址来源 | 刷新方式 |
 | --- | --- | --- |
 | `xcom.txt` | `static-ips.txt` | 路由器的 `/root/xcom-cf-optimize.sh` 手动运行后提交 |
-| `xcom-media.txt` | 优先 `media-ips.txt`，失败时 `probe_media.py` 兜底 | 路由器 `/root/xcom-media-probe.sh` 每 30 分钟，加上 Actions 每 30 分钟 |
+| `xcom-media.txt` | 优先 `media-ips.txt`，失败时 `probe_media.py` 兜底 | 路由器 [`scripts/xcom-media-probe.sh`](scripts/xcom-media-probe.sh) 每 30 分钟（真实资源 + 滞回 + 刷新 AGH）；Actions 兜底 |
 
 `xcom.txt` 的每个目标主机都必须在 `static-ips.txt` 里有地址；缺条目直接构建失败，不猜地址，也不发布未验证的规则。CI 发布时带 `--trust-static-pins`，直接采用 `static-ips.txt`；本地不带该参数时会对每个 pin 探测 3 次、至少 2 次通过才继续，否则中止。
 
 `xcom-media.txt` 优先采用路由器上报的 `media-ips.txt`（上报地址优先生效）；只有某个主机上报的地址全部失败时，才退回 `probe_media.py` 自己的候选扫描。
 
 这样分工的原因是：同一地址在几秒内连打几十次握手可能触发边缘限速；Cloudflare 的地址由国内线路实测后固定，CI 只负责发布前检查；Fastly 媒体则仍由 Actions 用上报清单复验并渲染。
+
+路由器每 30 分钟的提交是 `xcom-media.txt` 的主更新路径；Actions 的 `media.yml` 计划任务只作兜底，且 GitHub 的 `schedule` 事件可能延迟或跳过（实测出现过连续数小时不触发）。
 
 ## Fastly 媒体主机
 
@@ -109,22 +111,48 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 
 `xcom-media.txt` 由两段配合生成：
 
-1. **路由器侧** `/root/xcom-media-probe.sh`（cron `12,42 * * * *`，每 30 分钟）：对 6 个媒体主机逐一用 19 个 IPv4 候选和 5 个 IPv6 候选做真实握手；IPv4/IPv6 各自取最快的可用边缘，写入 `media-ips.txt` 并提交。任一主机失败就中止，保留上一版清单。IPv6 只在某个主机确实有可用边缘时才写入第三列；直播主机当前没有可用的 IPv6 边缘。
+1. **路由器侧** [`scripts/xcom-media-probe.sh`](scripts/xcom-media-probe.sh)（部署在 `/root/xcom-media-probe.sh`，cron `12,42 * * * *`，每 30 分钟）：
+   - `pbs.twimg.com` 用真实图片（约 246KB）测总耗时与 TTFB；`video.twimg.com` 用 1MB Range 视频段测吞吐；`abs`、`ton`、`cdn.syndication`、`prod-fastly-p` 仍用根路径做握手/状态探测。
+   - 先按根路径耗时初筛候选（图片 top 6、视频 top 8），再对短名单跑 3 次真实资源取中位数；根路径只用于初筛和失败回退。IPv4/IPv6 分别按同样方法选路。
+   - 滞回：如果旧 pin 已在新一轮短名单里且差距不大（时间类不超过新最优的 25%；视频吞吐不低于新最优的 80%），保留旧 pin，避免每 30 分钟抖动。旧 pin 每轮从当前 `media-ips.txt` 读取；首次运行前把当前清单种子化到 `/root/xcom-media-selected.txt`。
+   - 任一主机失败即中止并保留上一版；内容有变化才提交 `media-ips.txt`。提交成功后等待 Pages 上的 `xcom-media.txt` 出现新 pin（最多 30×8 秒），再调用 `POST https://omo.plum.ccwu.cc/adg/control/filtering/refresh`；`/root/.agh_auth` 缺失时跳过刷新并记日志。
 2. **Actions 侧** `.github/workflows/media.yml`（cron `7,37 * * * *`，每 30 分钟）：用 `probe_media.py --ips media-ips.txt` 读取上报清单，**上报地址优先生效**；某主机上报地址全部失败时，才回退到自己的候选扫描（Fastly 段 + 当前解析）。它只观察 GitHub runner 的网络：边缘本身不可达或证书不匹配会被筛掉，但国内线路的 SNI 阻断它看不出来，所以国内可达性由路由器侧和客户端分片负责。
 
-两段都以「TLS 握手成功 + 可接受的 HTTP 状态行」为准；Fastly 对 `/` 返回 400 是正常的。`probe_media.py` 接受的响应状态见脚本中的 `ACCEPT_STATUS`；路由器脚本接受 2xx–5xx。
+两段都以「TLS 握手成功 + 可接受的 HTTP 状态行」为准；Fastly 对 `/` 返回 400 是正常的。路由器脚本对根路径探测接受 2xx–5xx，对真实图片/视频只接受 200/206，并要求 `pbs` 图片 ≥100KB、`video` 1MB Range ≥256KB；`probe_media.py` 接受的响应状态见脚本中的 `ACCEPT_STATUS`。
+
+### 路由器脚本与 AGH 刷新
+
+仓库中的 [`scripts/xcom-media-probe.sh`](scripts/xcom-media-probe.sh) 就是路由器上运行的版本（v2，2026-12-19）。它依赖 `curl`、`openssl`、`awk`、`sort`，并使用以下文件：
+
+- `/root/.gh_token`：对 `PlumCraneCwC/x-anycast-sub` 有 contents 写权限的 GitHub token，用于更新 `media-ips.txt`
+- `/root/.agh_auth`：omo AGH 的 `用户名:密码`（basic auth），仅用于发布后的 `filtering/refresh`；文件缺失时脚本跳过刷新，不影响选路
+- `/root/xcom-media-selected.txt`：滞回基准，每行 `主机 IPv4 [IPv6]`；首次部署时从当前 `media-ips.txt` 复制
+- `/root/xcom-media-last.sha256`：上次提交内容的哈希，用于无变化时跳过提交
+- `/root/xcom-media-probe.log`：运行日志；cron 为 `12,42 * * * * /root/xcom-media-probe.sh`
+
+部署/升级（路由器上不一定有 `install`，用 `cp`/`chmod`）：
+
+```sh
+cp scripts/xcom-media-probe.sh /root/xcom-media-probe.sh
+chmod 700 /root/xcom-media-probe.sh
+printf 'user:pass\n' > /root/.agh_auth
+chmod 600 /root/.agh_auth
+awk '{print $1, $2, $3}' media-ips.txt > /root/xcom-media-selected.txt
+```
+
+如果路由器不负责刷新 AGH，可省略 `/root/.agh_auth`；那样 AGH 只能等自己的每小时轮询。脚本每轮约 10 分钟，cron 间隔 30 分钟，因此两轮之间不会重叠；观察日志时以 `UPDATED`、`PAGES updated` 和 `AGH refresh` 三行为准。
 
 ### 可选 IPv6
 
-Fastly 的 IPv6 边缘在 `2a04:4e42::/32` 中。当前 2026-12-19 18:46 的路由侧上报里，5 个 `twimg.com` 媒体主机都已带 IPv6 边缘，`xcom-media.txt` 会为它们输出 AAAA 固定规则；`prod-fastly-p.video.pscp.tv` 没有 IPv6，AAAA 仍为 `NXDOMAIN`。
+Fastly 的 IPv6 边缘在 `2a04:4e42::/32` 中。当前 2026-12-19 20:58 的路由侧上报里，5 个 `twimg.com` 媒体主机都已带 IPv6 边缘，`xcom-media.txt` 会为它们输出 AAAA 固定规则；`prod-fastly-p.video.pscp.tv` 没有 IPv6，AAAA 仍为 `NXDOMAIN`。
 
-同一轮路由侧握手的耗时（只代表当时线路，波动较大）：IPv6 `0.585–0.663` 秒，IPv4 `0.667–0.716` 秒，直播 `prod-fastly-p` 的 IPv4 约 `1.066` 秒。
+该轮真实资源测试（只代表当时线路，波动较大）：`pbs` 图片 IPv6 总耗时约 `1.40` 秒、IPv4 约 `1.70` 秒；`video` 1MB Range 吞吐 IPv6 约 `684` KB/s、IPv4 约 `341` KB/s；根路径探测约 `0.6–1.1` 秒，直播 `prod-fastly-p` 的 IPv4 约 `1.05` 秒。
 
 `media-ips.txt` 的格式是每行 `主机名 IPv4 [IPv6]`，第三列逐主机生效：
 
 ```
-abs.twimg.com 151.101.160.158 2a04:4e42:a00::159
-pbs.twimg.com 146.75.104.159 2a04:4e42:c00::159
+abs.twimg.com 140.248.144.159 2a04:4e42:c00::159
+pbs.twimg.com 140.248.132.159 2a04:4e42:a00::159
 ```
 
 - 第一行会输出 AAAA 固定到 `2a04:4e42:a00::159`，第二行同理
@@ -180,7 +208,7 @@ t.co <边缘地址>
 两个工作流：
 
 - **`publish.yml`（`Refresh and publish affected X AdGuard rules`）**：每 3 小时运行一次（cron `23 */3 * * *`，UTC）；`workflow_dispatch`、`targets.txt`、`static-ips.txt`、`scripts/**`、`tests/**`、`site/**` 以及该工作流本身的变更也会触发。它跑单元测试、生成 `xcom.txt` 并部署 Pages。
-- **`media.yml`（`Refresh the Fastly media edges`）**：每 30 分钟运行一次（cron `7,37 * * * *`）；`workflow_dispatch`、`media-hosts.txt`、`media-ips.txt`、`scripts/probe_media.py` 以及该工作流本身的变更也会触发。它用 `media-ips.txt` 生成 `site/xcom-media.txt`；有变化就提交，再触发一次 `publish.yml` 发布 Pages。失败时保留上一版，不会发布未验证的规则。
+- **`media.yml`（`Refresh the Fastly media edges`）**：计划每 30 分钟运行一次（cron `7,37 * * * *`），但 GitHub 的 scheduler 可能延迟或跳过；实际主更新路径是路由器每 30 分钟提交 `media-ips.txt` 触发的 push。`workflow_dispatch`、`media-hosts.txt`、`media-ips.txt`、`scripts/probe_media.py` 以及该工作流本身的变更也会触发。它用 `media-ips.txt` 生成 `site/xcom-media.txt`；有变化就提交，再触发一次 `publish.yml` 发布 Pages。失败时保留上一版，不会发布未验证的规则。
 
 `README.md` 的改动不会触发发布。GitHub 高负载时定时任务可能延迟。
 
@@ -206,6 +234,10 @@ Fastly 的 `twimg.com` 图片/视频媒体已经按主机启用了 IPv6（见 [�
 **订阅加上了，X 还是打不开？**
 
 先确认两条订阅都已加载并刷新，特别是 `xcom-media.txt`；如果只有网页正常而图片/视频/直播不正常，多半是 `xcom-media.txt` 没有生效或 AGH 还没刷新。再检查客户端是否真的开了 TLS 分片——没开的话，即使 DNS 已经指到可用边缘，SNI 仍可能被切断，换什么地址都没用。
+
+**订阅已加载，图片/视频还是慢？**
+
+Fastly 选路只负责把 DNS 指到当前实测较好的边缘，不提供代理加速。跨境链路上单个小图 0.5–0.8 秒、1MB 视频段 0.3–0.7MB/s 都可能出现；多张图片、HLS 分片一多就会表现为“等几秒/卡一下放一下”。先看路由器 `/root/xcom-media-probe.log` 的 `SELECT`/`KEEP` 和 `UPDATED`，再确认 AGH 是否已刷新到最新 `xcom-media.txt`。如果长期卡顿，可以对比换一个 pin 或暂时走代理；不要把选路当成带宽保证。
 
 **为什么不用代理或 VPN？**
 
@@ -237,6 +269,7 @@ python3 scripts/probe_media.py --ips media-ips.txt --only prod-fastly-p.video.ps
 - `media-ips.txt` —— 国内实测可用的 Fastly 地址（含可选的 IPv6 第三列）
 - `scripts/build_filter.py` —— 校验目标与固定地址并生成 `xcom.txt`
 - `scripts/probe_media.py` —— 探测 Fastly 边缘并生成 `xcom-media.txt`
+- `scripts/xcom-media-probe.sh` —— 路由器侧媒体选路：真实图片/视频吞吐、滞回、发布后刷新 AGH
 - `scripts/client_verify.py` —— 旧的本地 Cloudflare 候选测量脚本（当前发布流程不使用）
 - `scripts/diagnose_hosts.py` —— 客户端侧诊断：哪些观察到的域名当前握手失败
 - `tests/` —— 单元测试
