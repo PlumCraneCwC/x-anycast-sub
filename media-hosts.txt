@@ -7,5 +7,7 @@
 pbs.twimg.com
 abs.twimg.com
 video.twimg.com
+# X live/broadcast HLS ("prod-fastly-p" is also CNAME'd to video.pscp.tv.map.fastly.net)
+prod-fastly-p.video.pscp.tv
 ton.twimg.com
 cdn.syndication.twimg.com
