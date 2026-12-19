@@ -3,11 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Confirmed affected X-related hosts — AdGuard DNS rules</title>
+  <title>X AdGuard DNS subscriptions</title>
 </head>
 <body>
-  <h1>Confirmed affected X-related hosts</h1>
-  <p>This feed contains exact-host A-record rewrites only for hosts listed as affected.</p>
-  <p><a href="xcom.txt">Open the AdGuard Home subscription file</a></p>
+  <h1>X AdGuard DNS subscriptions</h1>
+  <p>Two AdGuard Home subscriptions for X:</p>
+  <ul>
+    <li><a href="xcom.txt">xcom.txt</a> — Cloudflare-hosted X, twitter.com and t.co hosts</li>
+    <li><a href="xcom-media.txt">xcom-media.txt</a> — Fastly-hosted X media and X live HLS hosts</li>
+  </ul>
+  <p>These rules only rewrite DNS answers. TLS fragmentation or another SNI-bypass capability must be provided by the client. See the
+    <a href="https://github.com/PlumCraneCwC/x-anycast-sub#readme">README</a> for details.</p>
 </body>
 </html>
