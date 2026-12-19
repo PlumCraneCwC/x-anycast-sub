@@ -73,8 +73,9 @@ https://PlumCraneCwC.github.io/x-anycast-sub/xcom-media.txt
 
 ## Fastly 媒体主机
 
-`xcom-media.txt` 处理另外一类主机：`pbs.twimg.com`、`abs.twimg.com`、`video.twimg.com`、`ton.twimg.com`、`cdn.syndication.twimg.com`。
+`xcom-media.txt` 处理另外一类主机：`pbs.twimg.com`、`abs.twimg.com`、`video.twimg.com`、`ton.twimg.com`、`cdn.syndication.twimg.com`，以及 X 直播广播 HLS 的 `prod-fastly-p.video.pscp.tv`。
 它们 CNAME 到 `*.map.fastly.net`，不在 Cloudflare 上，借 CF 边缘没有用——Fastly 的真实地址集合里混着一批握手永远完不成的地址。
+`prod-fastly-p.video.pscp.tv` 是 X 直播实际使用的 Fastly 播放主机（`*.video.pscp.tv`）；直播地址可能随区域切换到 `prod-fastly-<region>.video.pscp.tv`，目前只验证并固定了 `prod-fastly-p` 这一条。
 
 所以用 `scripts/probe_media.py` 走另一套逻辑：在 Fastly 的公开段里取样，加上这些域名当前解析出的地址，逐个做 TLS 1.3 握手，留下能握手的、每个主机取最快的一条写进 `xcom-media.txt`。
 
