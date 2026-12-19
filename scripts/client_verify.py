@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Measure which Cloudflare anycast IPv4 addresses are usable from this LAN.
+"""Legacy helper: measure Cloudflare anycast IPv4 addresses from this LAN.
 
-The publish workflow runs on GitHub's runners, so an address that is fine from
-there can still be blocked between the router and Cloudflare (that is exactly
-what happened to the jsdelivr.com addresses on 2026-11-22). This helper probes
-every affected host in ``targets.txt`` against a candidate address list and
-writes the best addresses to ``preferred-ip.txt``; the workflow prefers those.
+The publish workflow now uses the router-generated ``static-ips.txt`` instead
+of ``preferred-ip.txt``. This helper is kept only for manual ad-hoc probing;
+it probes every affected host in ``targets.txt`` against a candidate list and
+can optionally write the best addresses to ``preferred-ip.txt``. It is not
+used by any workflow.
 
 Usage:
     python3 scripts/client_verify.py                 # probe built-in candidates
