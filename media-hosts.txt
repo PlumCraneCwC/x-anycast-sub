@@ -11,3 +11,4 @@ video.twimg.com
 prod-fastly-p.video.pscp.tv
 ton.twimg.com
 cdn.syndication.twimg.com
+# X live/broadcast HLS: prod-fastly-p verified from the router on 2026-12-19 (140.248.166.164)
