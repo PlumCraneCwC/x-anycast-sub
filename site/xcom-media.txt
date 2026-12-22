@@ -2,12 +2,12 @@
 ! Description: A rewrites pin the X media hosts to a Fastly edge that
 !   completes a TLS handshake. AAAA is answered NXDOMAIN by default;
 !   when an IPv6 edge is configured the AAAA record is pinned instead.
-! Generated: 2026-12-22T11:49:57Z
+! Generated: 2026-12-22T12:20:06Z
 
 |abs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;140.248.144.158
 |abs.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:a00::159
 |cdn.syndication.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;140.248.144.159
-|cdn.syndication.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:c00::159
+|cdn.syndication.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:a00::159
 |pbs.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;140.248.144.159
 |pbs.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:c00::159
 |prod-fastly-p.video.pscp.tv|$dnstype=A,dnsrewrite=NOERROR;A;140.248.166.164
@@ -15,4 +15,4 @@
 |ton.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;146.75.104.159
 |ton.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:800::159
 |video.twimg.com|$dnstype=A,dnsrewrite=NOERROR;A;146.75.104.159
-|video.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42::159
+|video.twimg.com|$dnstype=AAAA,dnsrewrite=NOERROR;AAAA;2a04:4e42:a00::159
